@@ -2,11 +2,22 @@
 from typing import Literal
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from utils import db, gemini, quiz, rag, study_tools
 import json, io
 
 app = FastAPI(title="Study Buddy")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "https://study-buddy-frontend-git-main-hooriyakhan-dev.vercel.app",
+        "https://study-buddy-frontend-chi.vercel.app",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 db.init()
 
 class QuizIn(BaseModel):
