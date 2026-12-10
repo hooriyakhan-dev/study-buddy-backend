@@ -1,68 +1,113 @@
-"""SQLite storage for uploaded documents, quizzes and study history."""
-import json, sqlite3
-from contextlib import closing
 
-DB = "studybuddy.db"
+"""MongoDB storage for Study Buddy documents, quizzes and history."""
+import os
+from datetime import datetime, timezone
 
+from dotenv import load_dotenv
+from pymongo import MongoClient, ReturnDocument
 
-def run(sql, args=()):
-    with closing(sqlite3.connect(DB)) as con, con:
-        con.row_factory = sqlite3.Row
-        cur = con.execute(sql, args)
-        return cur.lastrowid, [dict(r) for r in cur.fetchall()]
+load_dotenv()
+
+client = None
+database = None
 
 
 def init():
-    run("""CREATE TABLE IF NOT EXISTS quizzes(id INTEGER PRIMARY KEY, topic TEXT,
-        difficulty TEXT, questions TEXT, answers TEXT DEFAULT '{}', percent INTEGER)""")
-    run("""CREATE TABLE IF NOT EXISTS documents(id INTEGER PRIMARY KEY, name TEXT NOT NULL,
-        content TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-        indexed INTEGER DEFAULT 0, chunk_count INTEGER DEFAULT 0, index_error TEXT DEFAULT '')""")
-    # Migrate an existing Study Buddy database without deleting the student's saved records.
-    columns = {row["name"] for row in run("PRAGMA table_info(documents)")[1]}
-    for name, definition in (("indexed", "INTEGER DEFAULT 0"), ("chunk_count", "INTEGER DEFAULT 0"), ("index_error", "TEXT DEFAULT ''")):
-        if name not in columns:
-            run(f"ALTER TABLE documents ADD COLUMN {name} {definition}")
+    global client, database
+
+    uri = os.getenv("MONGO_URI")
+    if not uri:
+        raise RuntimeError("MONGO_URI is missing from environment variables.")
+
+    client = MongoClient(uri, serverSelectionTimeoutMS=10000)
+    client.admin.command("ping")
+
+    database = client[os.getenv("MONGO_DB_NAME", "study_buddy")]
+
+    database.documents.create_index("id", unique=True)
+    database.quizzes.create_index("id", unique=True)
 
 
-def create(topic, difficulty, questions):
-    return run("INSERT INTO quizzes(topic,difficulty,questions) VALUES(?,?,?)",
-               (topic, difficulty, json.dumps(questions)))[0]
-
-
-def get(quiz_id):
-    rows = run("SELECT * FROM quizzes WHERE id=?", (quiz_id,))[1]
-    if not rows: return None
-    row = rows[0]
-    row["questions"], row["answers"] = json.loads(row["questions"]), json.loads(row["answers"])
-    return row
-
-
-def save(quiz_id, answers, percent):
-    run("UPDATE quizzes SET answers=?, percent=? WHERE id=?", (json.dumps(answers), percent, quiz_id))
-
-
-def history():
-    return run("SELECT id,topic,difficulty,percent FROM quizzes WHERE percent IS NOT NULL ORDER BY id DESC LIMIT 10")[1]
+def next_id(collection_name):
+    result = database.counters.find_one_and_update(
+        {"_id": collection_name},
+        {"$inc": {"seq": 1}},
+        upsert=True,
+        return_document=ReturnDocument.AFTER
+    )
+    return result["seq"]
 
 
 def add_document(name, content):
-    return run("INSERT INTO documents(name,content) VALUES(?,?)", (name, content))[0]
-
-
-def set_document_index_status(document_id, indexed, chunk_count=0, error=""):
-    run("UPDATE documents SET indexed=?, chunk_count=?, index_error=? WHERE id=?",
-        (1 if indexed else 0, int(chunk_count), error[:500], document_id))
-
-
-def documents():
-    return run("SELECT id,name,created_at,LENGTH(content) AS characters,indexed,chunk_count,index_error FROM documents ORDER BY id DESC")[1]
+    doc_id = next_id("documents")
+    database.documents.insert_one({
+        "id": doc_id,
+        "name": name,
+        "content": content,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "indexed": 0,
+        "chunk_count": 0,
+        "index_error": ""
+    })
+    return doc_id
 
 
 def get_document(document_id):
-    rows = run("SELECT * FROM documents WHERE id=?", (document_id,))[1]
-    return rows[0] if rows else None
+    return database.documents.find_one(
+        {"id": document_id}, {"_id": 0}
+    )
+
+
+def set_document_index_status(document_id, indexed, chunk_count=0, error=""):
+    database.documents.update_one(
+        {"id": document_id},
+        {"$set": {
+            "indexed": 1 if indexed else 0,
+            "chunk_count": int(chunk_count),
+            "index_error": error[:500]
+        }}
+    )
+
+
+def documents():
+    return list(database.documents.find(
+        {},
+        {"_id": 0, "content": 0}
+    ).sort("id", -1))
 
 
 def delete_document(document_id):
-    run("DELETE FROM documents WHERE id=?", (document_id,))
+    database.documents.delete_one({"id": document_id})
+
+
+def create(topic, difficulty, questions):
+    quiz_id = next_id("quizzes")
+    database.quizzes.insert_one({
+        "id": quiz_id,
+        "topic": topic,
+        "difficulty": difficulty,
+        "questions": questions,
+        "answers": {},
+        "percent": None
+    })
+    return quiz_id
+
+
+def get(quiz_id):
+    return database.quizzes.find_one(
+        {"id": quiz_id}, {"_id": 0}
+    )
+
+
+def save(quiz_id, answers, percent):
+    database.quizzes.update_one(
+        {"id": quiz_id},
+        {"$set": {"answers": answers, "percent": percent}}
+    )
+
+
+def history():
+    return list(database.quizzes.find(
+        {"percent": {"$ne": None}},
+        {"_id": 0, "id": 1, "topic": 1, "difficulty": 1, "percent": 1}
+    ).sort("id", -1).limit(10))

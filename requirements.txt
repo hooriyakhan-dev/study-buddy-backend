@@ -12,3 +12,4 @@ langchain-text-splitters>=1.0
 langchain-google-genai>=4.0
 langchain-pinecone>=0.2.13
 pinecone>=7.0
+pymongo>=4.10
