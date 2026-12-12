@@ -114,7 +114,7 @@ def index_document(document_id: int, document_name: str, content: str) -> int:
     if not docs:
         raise RuntimeError("No text chunks could be created from this document.")
     ids = [f"study-doc-{document_id}-chunk-{i}" for i in range(len(docs))]
-    _vector_store().add_documents(documents=docs, ids=ids)
+    _vector_store().add_documents(documents=docs, ids=ids, async_req=False)
     return len(docs)
 
 
