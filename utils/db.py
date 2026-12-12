@@ -64,7 +64,7 @@ def set_document_index_status(document_id, indexed, chunk_count=0, error=""):
         {"$set": {
             "indexed": 1 if indexed else 0,
             "chunk_count": int(chunk_count),
-            "index_error": error[:500]
+            "index_error": error[:2000]
         }}
     )
 
