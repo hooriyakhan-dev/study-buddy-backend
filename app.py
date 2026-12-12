@@ -94,7 +94,7 @@ async def upload_document(file: UploadFile = File(...)):
         import traceback
         traceback.print_exc()
         print("RAG indexing error:", e)
-        db.set_document_index_status(doc_id, False, 0, traceback.format_exc())
+        db.set_document_index_status(doc_id, False, 0, f"{type(e).__name__}: {e}")
         message = "File saved in Study Buddy, but vector indexing did not finish. Check Pinecone/Gemini settings in backend/.env, then upload this file again."
         rag_indexed = False
     return {"id":doc_id,"name":name,"characters":len(content),"chunks":db.get_document(doc_id)["chunk_count"],"rag_indexed":rag_indexed,"message":message}
